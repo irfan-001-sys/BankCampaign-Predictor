@@ -1,3 +1,4 @@
+
 // =========================================================
 // BANKREACH - BANKING CAMPAIGN DASHBOARD
 // =========================================================
@@ -22,22 +23,13 @@ const apiStatus = document.getElementById("api-status");
 
 function updateApiStatus(isOnline) {
 
-    if (isOnline) {
+    if (!apiStatus) return;
 
-        apiStatus.innerHTML =
-            '<span class="status-dot"></span> API Connected';
+    apiStatus.innerHTML = isOnline
+        ? '<span class="status-dot"></span> API Connected'
+        : '<span class="status-dot"></span> API Offline';
 
-        apiStatus.style.color = "#16a36a";
-
-    } else {
-
-        apiStatus.innerHTML =
-            '<span class="status-dot"></span> API Offline';
-
-        apiStatus.style.color = "#c34b55";
-
-    }
-
+    apiStatus.style.color = isOnline ? "#16a36a" : "#c34b55";
 }
 
 
@@ -45,20 +37,17 @@ async function checkApi() {
 
     try {
 
-        const response = await fetch("/health", {
-            method: "GET",
+        const response = await fetch(`${API_BASE_URL}/health`, {
             cache: "no-store"
         });
 
         if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
+            throw new Error("API connection failed");
         }
 
         const data = await response.json();
 
-        console.log("Health Check:", data);
-
-        if (data.status === "healthy" && data.model_loaded === true) {
+        if (data.status === "healthy" && data.model_loaded) {
 
             updateApiStatus(true);
 
@@ -71,21 +60,18 @@ async function checkApi() {
             }
 
             return true;
-
         }
 
-        throw new Error("Model is not loaded");
+        throw new Error("Model not loaded");
 
     } catch (error) {
 
-        console.error("API Health Check Failed:", error);
+        console.error("API Error:", error);
 
         updateApiStatus(false);
 
         return false;
-
     }
-
 }
 
 
@@ -95,14 +81,18 @@ async function checkApi() {
 
 function showError(message) {
 
-    errorBox.textContent = message;
+    if (!errorBox) return;
 
+    errorBox.textContent = message;
     errorBox.classList.remove("hidden");
 
-    resultContent.classList.add("hidden");
+    if (resultContent) {
+        resultContent.classList.add("hidden");
+    }
 
-    resultPlaceholder.classList.add("hidden");
-
+    if (resultPlaceholder) {
+        resultPlaceholder.classList.add("hidden");
+    }
 }
 
 
@@ -112,9 +102,13 @@ function showError(message) {
 
 function displayResult(data) {
 
+    if (!resultContent || !resultPlaceholder) return;
+
     resultPlaceholder.classList.add("hidden");
 
-    errorBox.classList.add("hidden");
+    if (errorBox) {
+        errorBox.classList.add("hidden");
+    }
 
     resultContent.classList.remove("hidden");
 
@@ -154,7 +148,6 @@ function displayResult(data) {
             : data.priority === "Medium"
                 ? "Medium-priority lead: Contact after high-priority customers."
                 : "Low-priority lead: This customer is less likely to subscribe at the current threshold.";
-
 }
 
 
@@ -162,74 +155,97 @@ function displayResult(data) {
 // 4. CUSTOMER PREDICTION
 // =========================================================
 
-form.addEventListener("submit", async (event) => {
+// Attach prediction event only if the form exists.
 
-    event.preventDefault();
+if (form) {
 
-    errorBox.classList.add("hidden");
+    form.addEventListener("submit", async (event) => {
 
-    const formData = new FormData(form);
+        event.preventDefault();
 
-    const customer = Object.fromEntries(formData.entries());
-
-    ["age", "campaign", "previous"].forEach(key => {
-        customer[key] = Number(customer[key]);
-    });
-
-    predictButton.disabled = true;
-
-    predictButton.querySelector("span").textContent =
-        "Predicting...";
-
-    try {
-
-        const response = await fetch("/predict", {
-
-            method: "POST",
-
-            headers: {
-                "Content-Type": "application/json"
-            },
-
-            body: JSON.stringify(customer)
-
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-
-            throw new Error(
-                typeof data.detail === "string"
-                    ? data.detail
-                    : JSON.stringify(data.detail || "Prediction failed")
-            );
-
+        if (errorBox) {
+            errorBox.classList.add("hidden");
         }
 
-        // Successful prediction confirms backend availability.
-        updateApiStatus(true);
+        const formData = new FormData(form);
 
-        displayResult(data);
+        const customer = Object.fromEntries(formData.entries());
 
-        await loadHistory();
+        ["age", "campaign", "previous"].forEach(key => {
+            customer[key] = Number(customer[key]);
+        });
 
-    } catch (error) {
-
-        console.error("Prediction Error:", error);
-
-        showError(error.message);
-
-    } finally {
-
-        predictButton.disabled = false;
+        predictButton.disabled = true;
 
         predictButton.querySelector("span").textContent =
-            "Generate prediction";
+            "Predicting...";
 
-    }
+        try {
 
-});
+            const response = await fetch("/predict", {
+
+                method: "POST",
+
+                headers: {
+                    "Content-Type": "application/json"
+                },
+
+                body: JSON.stringify(customer)
+
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    typeof data.detail === "string"
+                        ? data.detail
+                        : JSON.stringify(data.detail || "Prediction failed")
+                );
+            }
+
+            updateApiStatus(true);
+
+            displayResult(data);
+
+            await loadHistory();
+
+        } catch (error) {
+
+            console.error("Prediction Error:", error);
+
+            showError(error.message);
+
+        } finally {
+
+            predictButton.disabled = false;
+
+            predictButton.querySelector("span").textContent =
+                "Generate prediction";
+        }
+
+    });
+
+
+    // RESET FORM
+
+    form.addEventListener("reset", () => {
+
+        if (resultContent) {
+            resultContent.classList.add("hidden");
+        }
+
+        if (errorBox) {
+            errorBox.classList.add("hidden");
+        }
+
+        if (resultPlaceholder) {
+            resultPlaceholder.classList.remove("hidden");
+        }
+
+    });
+
+}
 
 
 // =========================================================
@@ -238,14 +254,24 @@ form.addEventListener("submit", async (event) => {
 
 async function loadHistory() {
 
+    if (!historyBody) return;
+
+    historyBody.innerHTML = `
+        <tr>
+            <td colspan="6" class="empty-table">
+                Loading prediction history...
+            </td>
+        </tr>
+    `;
+
     try {
 
-        const response = await fetch("/history?limit=10", {
+        const response = await fetch("/history?limit=100", {
             cache: "no-store"
         });
 
         if (!response.ok) {
-            throw new Error("History unavailable");
+            throw new Error("Unable to fetch prediction history");
         }
 
         const data = await response.json();
@@ -261,31 +287,52 @@ async function loadHistory() {
             `;
 
             return;
-
         }
 
-        historyBody.innerHTML = data.records.map(record => {
+        historyBody.innerHTML = "";
 
-            const date = new Date(record.created_at).toLocaleString();
+        data.records.forEach(record => {
 
-            const isYes = record.subscription === "Yes";
+            const row = document.createElement("tr");
 
-            return `
-                <tr>
-                    <td>#${record.id}</td>
-                    <td>${date}</td>
-                    <td>${record.age}</td>
-                    <td>
-                        <span class="table-badge ${isYes ? "" : "no"}">
-                            ${record.subscription}
-                        </span>
-                    </td>
-                    <td>${Number(record.probability).toFixed(2)}%</td>
-                    <td>${record.priority}</td>
-                </tr>
-            `;
+            const date = new Date(record.created_at);
 
-        }).join("");
+            const values = [
+                `#${record.id}`,
+                date.toLocaleString(),
+                record.age,
+                record.subscription,
+                `${Number(record.probability).toFixed(2)}%`,
+                record.priority
+            ];
+
+            values.forEach((value, index) => {
+
+                const cell = document.createElement("td");
+
+                cell.textContent = value;
+
+                if (index === 3) {
+                    cell.classList.add(
+                        record.subscription === "Yes"
+                            ? "subscription-yes"
+                            : "subscription-no"
+                    );
+                }
+
+                if (index === 5) {
+                    cell.classList.add(
+                        `priority-${String(record.priority).toLowerCase()}`
+                    );
+                }
+
+                row.appendChild(cell);
+
+            });
+
+            historyBody.appendChild(row);
+
+        });
 
     } catch (error) {
 
@@ -295,12 +342,12 @@ async function loadHistory() {
             <tr>
                 <td colspan="6" class="empty-table">
                     History is currently unavailable.
+                    Please try refreshing.
                 </td>
             </tr>
         `;
 
     }
-
 }
 
 
@@ -312,27 +359,14 @@ const refreshButton =
     document.getElementById("refresh-history");
 
 if (refreshButton) {
+
     refreshButton.addEventListener("click", loadHistory);
+
 }
 
 
 // =========================================================
-// 7. RESET FORM
-// =========================================================
-
-form.addEventListener("reset", () => {
-
-    resultContent.classList.add("hidden");
-
-    errorBox.classList.add("hidden");
-
-    resultPlaceholder.classList.remove("hidden");
-
-});
-
-
-// =========================================================
-// 8. INITIALIZE DASHBOARD
+// 7. INITIALIZE APPLICATION
 // =========================================================
 
 async function initializeDashboard() {
@@ -343,7 +377,7 @@ async function initializeDashboard() {
 
     await loadHistory();
 
-    console.log("Dashboard Ready");
+    console.log("BankReach Ready");
 
 }
 
