@@ -196,10 +196,10 @@ app.mount(
 )
 
 
-@app.get("/", include_in_schema=False)
-def home():
+@app.get("/dashboard", include_in_schema=False)
+def dashboard():
 
-    return FileResponse(FRONTEND_DIR / "index.html")
+    return FileResponse(FRONTEND_DIR / "dashboard.html")
 
 
 # ---------------------------------------------------------
