@@ -1,4 +1,4 @@
-```python
+
 from pathlib import Path
 from datetime import datetime
 import sqlite3
@@ -468,4 +468,4 @@ def get_analytics():
             ]
         }
     }
-```
+
