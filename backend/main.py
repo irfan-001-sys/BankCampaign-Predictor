@@ -14,26 +14,28 @@ from pydantic import BaseModel, Field
 from typing import Literal
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 1. PATHS AND MODEL LOADING
-# ---------------------------------------------------------
+# =========================================================
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent
 
 FRONTEND_DIR = PROJECT_DIR / "frontend"
+
 MODEL_PATH = BASE_DIR / "bank_campaign_final.pkl"
+
 DB_PATH = BASE_DIR / "predictions.db"
 
 
 if not MODEL_PATH.exists():
-    raise FileNotFoundError(f"Model file not found: {MODEL_PATH}")
+    raise FileNotFoundError(f"Model not found: {MODEL_PATH}")
+
 
 if not FRONTEND_DIR.exists():
-    raise FileNotFoundError(f"Frontend folder not found: {FRONTEND_DIR}")
+    raise FileNotFoundError(f"Frontend not found: {FRONTEND_DIR}")
 
 
-# Load trained model bundle
 bundle = joblib.load(MODEL_PATH)
 
 
@@ -50,26 +52,24 @@ missing_keys = required_keys.difference(bundle.keys())
 
 if missing_keys:
     raise RuntimeError(
-        "Model bundle is missing: "
+        "Model bundle missing: "
         + ", ".join(sorted(missing_keys))
     )
 
 
-# Extract model components
 model = bundle["model"]
+
 scaler = bundle["scaler"]
 
 THRESHOLD = float(bundle["threshold"])
 
 FEATURE_COLUMNS = bundle["feature_columns"]
+
 DEFAULTS = bundle["defaults"]
 
 CATEGORICAL_CATEGORIES = bundle["categorical_categories"]
 
 
-# Optional value:
-# This should be saved in the notebook model bundle.
-# If unavailable, use the original default value.
 PDAYS_SUCCESS_DEFAULT = bundle.get(
     "pdays_success_default",
     DEFAULTS.get("pdays", 999)
@@ -90,18 +90,18 @@ CATEGORICAL_COLUMNS = [
 ]
 
 
-# Check categorical information
 for column in CATEGORICAL_COLUMNS:
 
     if column not in CATEGORICAL_CATEGORIES:
+
         raise RuntimeError(
-            f"Missing categorical categories for: {column}"
+            f"Missing categories: {column}"
         )
 
 
-# ---------------------------------------------------------
-# 2. REQUEST MODEL
-# ---------------------------------------------------------
+# =========================================================
+# 2. CUSTOMER INPUT
+# =========================================================
 
 class CustomerInput(BaseModel):
 
@@ -149,45 +149,37 @@ class CustomerInput(BaseModel):
     ] = "nonexistent"
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 3. FASTAPI APPLICATION
-# ---------------------------------------------------------
+# =========================================================
 
 app = FastAPI(
     title="Banking Campaign Response Prediction API",
-    description=(
-        "Predicts customer term-deposit subscription "
-        "and contact priority using Random Forest."
-    ),
+    description="BankReach Campaign Management System",
     version="1.0.0"
 )
 
 
-# ---------------------------------------------------------
-# 4. CORS CONFIGURATION
-# ---------------------------------------------------------
+# =========================================================
+# 4. CORS
+# =========================================================
 
 app.add_middleware(
     CORSMiddleware,
 
-    allow_origins=[
-        "http://127.0.0.1:5500",
-        "http://localhost:5500",
-        "http://127.0.0.1:5501",
-        "http://localhost:5501",
-        "http://127.0.0.1:8000",
-        "http://localhost:8000"
-    ],
+    allow_origins=["*"],
 
-    allow_credentials=True,
+    allow_credentials=False,
+
     allow_methods=["*"],
+
     allow_headers=["*"]
 )
 
 
-# ---------------------------------------------------------
-# 5. FRONTEND STATIC FILES
-# ---------------------------------------------------------
+# =========================================================
+# 5. FRONTEND ROUTES
+# =========================================================
 
 app.mount(
     "/static",
@@ -196,15 +188,26 @@ app.mount(
 )
 
 
+@app.get("/", include_in_schema=False)
+def home():
+
+    return FileResponse(
+        FRONTEND_DIR / "index.html"
+    )
+
+
 @app.get("/dashboard", include_in_schema=False)
+@app.get("/dashboard.html", include_in_schema=False)
 def dashboard():
 
-    return FileResponse(FRONTEND_DIR / "dashboard.html")
+    return FileResponse(
+        FRONTEND_DIR / "dashboard.html"
+    )
 
 
-# ---------------------------------------------------------
-# 6. DATABASE CONNECTION
-# ---------------------------------------------------------
+# =========================================================
+# 6. DATABASE
+# =========================================================
 
 def get_connection():
 
@@ -248,9 +251,9 @@ def startup_event():
     create_database()
 
 
-# ---------------------------------------------------------
-# 7. HEALTH CHECK API
-# ---------------------------------------------------------
+# =========================================================
+# 7. HEALTH CHECK
+# =========================================================
 
 @app.get("/health")
 def health():
@@ -263,15 +266,14 @@ def health():
     }
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 8. PREPARE CUSTOMER INPUT
-# ---------------------------------------------------------
+# =========================================================
 
 def make_model_input(customer: CustomerInput):
 
     values = customer.model_dump()
 
-    # Add hidden features
     hidden_columns = [
         "contact",
         "emp.var.rate",
@@ -284,13 +286,14 @@ def make_model_input(customer: CustomerInput):
     for column in hidden_columns:
 
         if column not in DEFAULTS:
+
             raise ValueError(
                 f"Missing hidden default: {column}"
             )
 
         values[column] = DEFAULTS[column]
 
-    # Previous contact information
+
     if customer.poutcome == "success" and customer.previous > 0:
 
         values["pdays"] = PDAYS_SUCCESS_DEFAULT
@@ -299,10 +302,10 @@ def make_model_input(customer: CustomerInput):
 
         values["pdays"] = DEFAULTS.get("pdays", 999)
 
-    # Create one-row DataFrame
+
     raw_row = pd.DataFrame([values])
 
-    # Apply exact categorical levels from training
+
     for column in CATEGORICAL_COLUMNS:
 
         categories = CATEGORICAL_CATEGORIES[column]
@@ -312,7 +315,7 @@ def make_model_input(customer: CustomerInput):
             categories=categories
         )
 
-    # One-hot encoding
+
     encoded_row = pd.get_dummies(
         raw_row,
         columns=CATEGORICAL_COLUMNS,
@@ -320,43 +323,44 @@ def make_model_input(customer: CustomerInput):
         dtype=int
     )
 
-    # Match exact training features and order
+
     encoded_row = encoded_row.reindex(
         columns=FEATURE_COLUMNS,
         fill_value=0
     )
 
+
     return encoded_row
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 9. PREDICTION API
-# ---------------------------------------------------------
+# =========================================================
 
 @app.post("/predict")
 def predict(customer: CustomerInput):
 
     try:
 
-        # Prepare input
         input_frame = make_model_input(customer)
 
-        # Scale input
         scaled_input = scaler.transform(input_frame)
 
-        # Get probability for YES
+
         yes_index = list(model.classes_).index(1)
+
 
         probability = float(
             model.predict_proba(scaled_input)[0, yes_index]
         )
 
-        # Apply selected threshold
+
         subscription = (
             "Yes"
             if probability >= THRESHOLD
             else "No"
         )
+
 
         prediction = (
             "Customer Likely to Subscribe"
@@ -364,7 +368,7 @@ def predict(customer: CustomerInput):
             else "Customer Unlikely to Subscribe"
         )
 
-        # Determine priority
+
         if probability >= 0.60:
 
             priority = "High"
@@ -377,10 +381,11 @@ def predict(customer: CustomerInput):
 
             priority = "Low"
 
-        # Save prediction history
+
         created_at = datetime.now(timezone.utc).isoformat()
 
         input_json = customer.model_dump_json()
+
 
         with get_connection() as conn:
 
@@ -416,16 +421,25 @@ def predict(customer: CustomerInput):
 
             conn.commit()
 
-        # Return prediction result
+
         return {
+
             "success": True,
+
             "id": record_id,
+
             "prediction": prediction,
+
             "subscription": subscription,
+
             "probability": round(probability * 100, 2),
+
             "threshold": THRESHOLD,
+
             "priority": priority
+
         }
+
 
     except Exception as exc:
 
@@ -435,14 +449,15 @@ def predict(customer: CustomerInput):
         )
 
 
-# ---------------------------------------------------------
+# =========================================================
 # 10. PREDICTION HISTORY API
-# ---------------------------------------------------------
+# =========================================================
 
 @app.get("/history")
 def history(limit: int = 10):
 
     limit = max(1, min(limit, 100))
+
 
     with get_connection() as conn:
 
@@ -470,18 +485,203 @@ def history(limit: int = 10):
             (limit,)
         ).fetchall()
 
+
     return {
+
         "success": True,
+
         "records": [
             dict(row)
             for row in rows
         ]
+
     }
 
 
-# ---------------------------------------------------------
-# 11. CLEAR HISTORY API
-# ---------------------------------------------------------
+# =========================================================
+# 11. DASHBOARD ANALYTICS API
+# =========================================================
+
+@app.get("/analytics")
+def analytics():
+
+    try:
+
+        with get_connection() as conn:
+
+            conn.row_factory = sqlite3.Row
+
+            # Fetch all saved predictions
+            rows = conn.execute(
+                """
+                SELECT
+                    created_at,
+                    subscription,
+                    probability,
+                    priority
+
+                FROM prediction_history
+
+                ORDER BY created_at ASC
+                """
+            ).fetchall()
+
+
+        total = len(rows)
+
+        yes_count = 0
+
+        no_count = 0
+
+        high_count = 0
+
+        medium_count = 0
+
+        low_count = 0
+
+        probability_sum = 0
+
+
+        # Daily activity
+        daily_data = {}
+
+
+        for row in rows:
+
+            subscription = row["subscription"]
+
+            priority = row["priority"]
+
+            probability = float(row["probability"])
+
+            created_at = row["created_at"]
+
+
+            probability_sum += probability
+
+
+            if subscription == "Yes":
+
+                yes_count += 1
+
+            else:
+
+                no_count += 1
+
+
+            if priority == "High":
+
+                high_count += 1
+
+            elif priority == "Medium":
+
+                medium_count += 1
+
+            else:
+
+                low_count += 1
+
+
+            # Extract date
+            date = created_at[:10]
+
+
+            if date not in daily_data:
+
+                daily_data[date] = {
+                    "yes": 0,
+                    "no": 0
+                }
+
+
+            if subscription == "Yes":
+
+                daily_data[date]["yes"] += 1
+
+            else:
+
+                daily_data[date]["no"] += 1
+
+
+        average_probability = (
+
+            probability_sum / total
+
+            if total > 0
+
+            else 0
+
+        )
+
+
+        # Keep recent 7 days with activity
+        recent_activity = list(daily_data.items())[-7:]
+
+
+        activity_labels = []
+
+        activity_yes = []
+
+        activity_no = []
+
+
+        for date, values in recent_activity:
+
+            activity_labels.append(date)
+
+            activity_yes.append(values["yes"])
+
+            activity_no.append(values["no"])
+
+
+        return {
+
+            "success": True,
+
+            "total_predictions": total,
+
+            "yes_count": yes_count,
+
+            "no_count": no_count,
+
+            "average_probability": round(
+                average_probability, 2
+            ),
+
+            "priority": {
+
+                "high": high_count,
+
+                "medium": medium_count,
+
+                "low": low_count
+
+            },
+
+            "activity": {
+
+                "labels": activity_labels,
+
+                "yes": activity_yes,
+
+                "no": activity_no
+
+            }
+
+        }
+
+
+    except Exception as exc:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(exc)
+        )
+
+
+# =========================================================
+# 12. CLEAR HISTORY API
+# =========================================================
 
 @app.delete("/history")
 def clear_history():
@@ -494,7 +694,11 @@ def clear_history():
 
         conn.commit()
 
+
     return {
+
         "success": True,
+
         "message": "Prediction history cleared."
+
     }
